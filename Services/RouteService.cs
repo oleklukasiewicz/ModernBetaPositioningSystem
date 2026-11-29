@@ -42,6 +42,8 @@ public class RouteService
             AddRoute(route);
     }
 
+    public IReadOnlyList<Route> GetRoutes() => _routes.Values.ToList();
+
     public Feature? GetClosestFeature(Position position)
     {
         Feature? closest = null;

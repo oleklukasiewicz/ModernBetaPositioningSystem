@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.SignalR;
+using ModernBetaPositioningSystem.ResponseModels;
 using ModernBetaPositioningSystem.Services;
 
 namespace ModernBetaPositioningSystem.Hubs;
@@ -6,15 +7,23 @@ namespace ModernBetaPositioningSystem.Hubs;
 public class RouteHub : Hub
 {
     private readonly PositionService _positionService;
+    private readonly RouteService _routeService;
 
-    public RouteHub(PositionService positionService)
+    public RouteHub(PositionService positionService, RouteService routeService)
     {
         _positionService = positionService;
+        _routeService = routeService;
     }
 
-    public bool Hello(string username)
+    public HelloResponseModel Hello(string username)
     {
-        return _positionService.IsTracked(username);
+        return new HelloResponseModel
+        {
+            IsTracked = _positionService.IsTracked(username),
+            Routes = _routeService.GetRoutes()
+                .Select(route => new RouteResponseModel(route))
+                .ToList()
+        };
     }
 
     public Task TrackUser(string username)

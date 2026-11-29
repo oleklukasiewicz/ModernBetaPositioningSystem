@@ -13,12 +13,13 @@ var url = builder.Configuration.GetValue<string>("ApiUrl") ?? string.Empty;
 var apiKey = builder.Configuration.GetValue<string>("ApiKey") ?? string.Empty;
 var positionService = new PositionService(url, apiKey);
 builder.Services.AddSingleton(positionService);
+builder.Services.AddSingleton<RouteService>();
 
 var app = builder.Build();
 ConfigureApplication(app);
 
 var routes = app.Configuration.GetSection("Routes").Get<List<Route>>() ?? new();
-var routeService = new RouteService();
+var routeService = app.Services.GetRequiredService<RouteService>();
 var hubContext = app.Services.GetRequiredService<IHubContext<RouteHub>>();
 
 RouteEventRegistrations.Register(positionService, routeService, hubContext);
@@ -72,6 +73,7 @@ static class RouteEventRegistrations
             var closestFeature = routeService.GetClosestFeature(e.PlayerPosition.ActualPosition);
             routeService.DetectActiveRoutes(e.PlayerPosition, closestFeature);
             var groupName = PositionService.NormalizeUsername(e.PlayerPosition.Username) ?? string.Empty;
+            if(e.PlayerPosition.IsInMinecart)
             await hubContext.Clients.Group(groupName).SendAsync("OnPositionUpdate", e);
         };
 
