@@ -79,7 +79,6 @@ static class RouteEventRegistrations
             if (!data.IsInsideApproachingFeature)
                 return;
 
-            Debug.WriteLine($"{data.PlayerRoute.Username}> [THIS IS] {data.ApproachingFeature.Name}");
             var groupName = PositionService.NormalizeUsername(data.PlayerRoute.Username) ?? string.Empty;
             var response = new
             {
@@ -88,6 +87,8 @@ static class RouteEventRegistrations
                 IsInsideApproachingFeature = data.IsInsideApproachingFeature
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnStation", response);
+
+            Debug.WriteLine($"{data.PlayerRoute.Username}> [THIS IS] {response.ApproachingFeature.Name} {(response.ApproachingFeature?.Transfers?.Count > 0 ? "[]->" + String.Join(",", response.ApproachingFeature.Transfers.Select(t => t.Name)) : "")}");
         };
 
         routeService.OnLeave += async (_, data) =>
@@ -95,7 +96,6 @@ static class RouteEventRegistrations
             if (data.PlayerRoute.HeadingTo == null)
                 return;
 
-            Debug.WriteLine($"{data.PlayerRoute.Username}> [NEXT STATION IS] {data.PlayerRoute.HeadingTo.Name}");
             var groupName = PositionService.NormalizeUsername(data.PlayerRoute.Username) ?? string.Empty;
             var response = new
             {
@@ -103,6 +103,8 @@ static class RouteEventRegistrations
                 NextStation = new FeatureResponseModel(data.PlayerRoute.HeadingTo)
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnNextStation", response);
+
+            Debug.WriteLine($"{data.PlayerRoute.Username}> [NEXT STATION IS] {response.NextStation.Name} {(response.NextStation?.Transfers?.Count > 0 ? "[]->" + String.Join(",", response.NextStation.Transfers.Select(t => t.Name)) : "")}");
         };
 
         routeService.OnPlayerRouteAdded += async (_, data) =>

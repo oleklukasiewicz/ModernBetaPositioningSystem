@@ -60,6 +60,8 @@ public class RouteService
     public Route FindRouteById(Guid routeId) => _routeRegistry.Find(routeId) ?? null!;
     public Feature AddRoutesFromTransfers(Feature feature)
     {
+        feature.Transfers ??= new List<Route>();
+
         if (feature.TransfersId == null || feature.TransfersId.Count == 0)
             return feature;
 
@@ -127,7 +129,10 @@ public class RouteService
     private void NotifyApproach(PlayerRoute pr, Feature closest, Feature? previousCurrent, CheckState check)
     {
         if (check.IsApproaching && previousCurrent?.Id != pr.CurrentFeature?.Id)
+        {
+            AddRoutesFromTransfers(closest);
             OnApproach?.Invoke(this, new PlayerRouteFeatureApproachingEventArgs(pr, closest, check.IsInside));
+        }
     }
 
     private void NotifyLeave(PlayerRoute pr, Feature closest, CheckState check)
@@ -136,6 +141,10 @@ public class RouteService
             return;
 
         pr.LastLeftFeatureId = closest.Id;
+
+        if (pr.HeadingTo != null)
+            AddRoutesFromTransfers(pr.HeadingTo);
+
         OnLeave?.Invoke(this, new PlayerRouteFeatureLeavingEventArgs(pr, closest));
     }
 
