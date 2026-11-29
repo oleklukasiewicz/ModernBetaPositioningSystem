@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
 using ModernBetaPositioningSystem.Hubs;
-using ModernBetaPositioningSystem.Models;
 using ModernBetaPositioningSystem.ResponseModels;
 using ModernBetaPositioningSystem.Services;
 using System.Diagnostics;
@@ -89,7 +88,7 @@ static class RouteEventRegistrations
                 IsInsideApproachingFeature = data.IsInsideApproachingFeature
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnStation", response);
-            var jsonResponse = System.Text.Json.JsonSerializer.Serialize(response); 
+            var jsonResponse = System.Text.Json.JsonSerializer.Serialize(response);
         };
 
         routeService.OnLeave += async (_, data) =>

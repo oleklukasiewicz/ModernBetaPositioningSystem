@@ -1,5 +1,4 @@
 ﻿using ModernBetaPositioningSystem.Models;
-using Route = ModernBetaPositioningSystem.Models.Route;
 
 namespace ModernBetaPositioningSystem.ResponseModels
 {
