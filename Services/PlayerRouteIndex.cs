@@ -1,63 +1,82 @@
-using System.Collections.Concurrent;
-using ModernBetaPositioningSystem.Models;
+﻿using ModernBetaPositioningSystem.Models;
 using Route = ModernBetaPositioningSystem.Models.Route;
 
 namespace ModernBetaPositioningSystem.Services;
 
 public sealed class PlayerRouteIndex
 {
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, PlayerRoute>> _routesByPlayer = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Dictionary<Guid, PlayerRoute>> _routesByPlayer = new(StringComparer.Ordinal);
 
     public PlayerRoute? Add(PlayerRoute playerRoute)
     {
-        var routes = GetRoutes(playerRoute.Username);
-        return routes.TryAdd(playerRoute.Route.Id, playerRoute) ? playerRoute : null;
+        var username = PositionService.NormalizeUsername(playerRoute.Username);
+        if (username == null)
+            return null;
+
+        lock (_gate)
+        {
+            if (!_routesByPlayer.TryGetValue(username, out var routes))
+                _routesByPlayer.Add(username, routes = new Dictionary<Guid, PlayerRoute>());
+
+            if (routes.ContainsKey(playerRoute.Route.Id))
+                return null;
+
+            playerRoute.Username = username;
+            routes.Add(playerRoute.Route.Id, playerRoute);
+            return playerRoute;
+        }
     }
 
     public bool Remove(PlayerRoute playerRoute)
     {
-        var key = PositionService.NormalizeUsername(playerRoute.Username);
-        if (key == null || !_routesByPlayer.TryGetValue(key, out var routes))
+        var username = PositionService.NormalizeUsername(playerRoute.Username);
+        if (username == null)
             return false;
 
-        var removed = routes.TryRemove(playerRoute.Route.Id, out _);
-        if (routes.IsEmpty)
-            _routesByPlayer.TryRemove(key, out _);
+        lock (_gate)
+        {
+            if (!_routesByPlayer.TryGetValue(username, out var routes) || !routes.Remove(playerRoute.Route.Id))
+                return false;
 
-        return removed;
+            if (routes.Count == 0)
+                _routesByPlayer.Remove(username);
+
+            return true;
+        }
     }
 
     public (PlayerRoute PlayerRoute, bool WasCreated) GetOrCreate(PlayerPosition position, Route route)
     {
-        var routes = GetRoutes(position.Username);
-        var wasCreated = false;
-
-        var playerRoute = routes.GetOrAdd(route.Id, _ =>
+        var username = PositionService.NormalizeUsername(position.Username) ?? string.Empty;
+        lock (_gate)
         {
-            wasCreated = true;
-            return new PlayerRoute
+            if (!_routesByPlayer.TryGetValue(username, out var routes))
+                _routesByPlayer.Add(username, routes = new Dictionary<Guid, PlayerRoute>());
+
+            if (routes.TryGetValue(route.Id, out var existing))
+                return (existing, false);
+
+            var created = new PlayerRoute
             {
-                Username = position.Username,
+                Username = username,
                 Route = route,
                 IsJustAdded = true
             };
-        });
-
-        return (playerRoute, wasCreated);
+            routes.Add(route.Id, created);
+            return (created, true);
+        }
     }
 
     public IEnumerable<PlayerRoute> GetForPlayer(string username)
     {
         var key = PositionService.NormalizeUsername(username);
-        if (key == null || !_routesByPlayer.TryGetValue(key, out var routes))
-            return [];
+        if (key == null)
+            return Array.Empty<PlayerRoute>();
 
-        return routes.Values;
-    }
-
-    private ConcurrentDictionary<Guid, PlayerRoute> GetRoutes(string username)
-    {
-        var key = PositionService.NormalizeUsername(username) ?? string.Empty;
-        return _routesByPlayer.GetOrAdd(key, _ => new ConcurrentDictionary<Guid, PlayerRoute>());
+        lock (_gate)
+            return _routesByPlayer.TryGetValue(key, out var routes)
+                ? routes.Values.ToArray()
+                : Array.Empty<PlayerRoute>();
     }
 }

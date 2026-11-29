@@ -1,6 +1,7 @@
 ﻿using ModernBetaPositioningSystem.Events;
 using ModernBetaPositioningSystem.Models;
 using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace ModernBetaPositioningSystem.Services;
 
@@ -8,8 +9,9 @@ public class PositionService
 {
     private readonly string _endpointUrl;
     private readonly HttpClient _httpClient;
-    private readonly ConcurrentDictionary<string, PlayerPosition> _trackedPlayers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Func<string, WorldPositions>? _converter;
+    private readonly ConcurrentDictionary<string, PlayerPosition> _trackedPlayers = new(StringComparer.Ordinal);
+    private readonly Func<string, WorldPositions> _converter;
+    private readonly SemaphoreSlim _trackingGate = new(1, 1);
 
     public event EventHandler<PlayerPositionsFetchedEventArgs>? OnPositionsFetched;
     public event EventHandler<PlayerPositionUpdatedEventArgs>? OnPlayerPositionUpdated;
@@ -20,7 +22,6 @@ public class PositionService
     {
         _endpointUrl = endpointUrl;
         _httpClient = httpClient ?? new HttpClient();
-
         if (!_httpClient.DefaultRequestHeaders.Contains("X-API-Key"))
             _httpClient.DefaultRequestHeaders.Add("X-API-Key", apiKey);
 
@@ -29,56 +30,58 @@ public class PositionService
 
     private static WorldPositions DeserializeWorldPositions(string payload)
     {
-        var deserialized = System.Text.Json.JsonSerializer.Deserialize<WorldPositions>(payload, new System.Text.Json.JsonSerializerOptions
+        var result = JsonSerializer.Deserialize<WorldPositions>(payload, new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true
         });
 
-        if (deserialized == null)
-            throw new InvalidOperationException("Failed to deserialize WorldPositions from payload.");
-
-        return deserialized;
+        return result ?? throw new InvalidOperationException("Failed to deserialize WorldPositions from payload.");
     }
 
     public async Task<List<PlayerPosition>> Track()
     {
-        var worldPositions = await FetchPositionsAsync();
-        if (worldPositions?.Players == null)
-            return _trackedPlayers.Values.ToList();
-
-        var activeUsernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var player in worldPositions.Players)
+        await _trackingGate.WaitAsync();
+        try
         {
-            activeUsernames.Add(player.Username);
+            var worldPositions = await FetchPositionsAsync();
+            if (worldPositions?.Players == null)
+                return _trackedPlayers.Values.ToList();
 
-            _trackedPlayers.AddOrUpdate(
-                player.Username,
-                key =>
+            var activeUsernames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var position in worldPositions.Players)
+            {
+                var username = NormalizeUsername(position.Username);
+                if (username == null || !activeUsernames.Add(username))
+                    continue;
+
+                if (_trackedPlayers.TryGetValue(username, out var previous))
                 {
-                    var newPlayer = new PlayerPosition(key, player);
-                    OnPlayerPositionAdded?.Invoke(this, new PlayerPositionAddedEventArgs(newPlayer));
-                    OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(newPlayer, null));
-                    return newPlayer;
-                },
-                (_, existing) =>
-                {
-                    var prev = existing;
-                    var updated = existing.UpdatePosition(player);
-                    OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(updated, prev));
-                    return updated;
-                });
+                    var updated = previous.WithPosition(position);
+                    _trackedPlayers[username] = updated;
+                    OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(updated, previous));
+                    continue;
+                }
+
+                var added = new PlayerPosition(username, position);
+                _trackedPlayers[username] = added;
+                OnPlayerPositionAdded?.Invoke(this, new PlayerPositionAddedEventArgs(added));
+                OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(added, null));
+            }
+
+            foreach (var tracked in _trackedPlayers)
+            {
+                if (!activeUsernames.Contains(tracked.Key) && _trackedPlayers.TryRemove(tracked.Key, out var removed))
+                    OnPlayerPositionDisposed?.Invoke(this, new PlayerPositionDisposedEventArgs(removed));
+            }
+
+            var result = _trackedPlayers.Values.ToList();
+            OnPositionsFetched?.Invoke(this, new PlayerPositionsFetchedEventArgs(result));
+            return result;
         }
-
-        foreach (var key in _trackedPlayers.Keys)
+        finally
         {
-            if (!activeUsernames.Contains(key) && _trackedPlayers.TryRemove(key, out var removed))
-                OnPlayerPositionDisposed?.Invoke(this, new PlayerPositionDisposedEventArgs(removed));
+            _trackingGate.Release();
         }
-
-        var resultList = _trackedPlayers.Values.ToList();
-        OnPositionsFetched?.Invoke(this, new PlayerPositionsFetchedEventArgs(resultList));
-        return resultList;
     }
 
     public bool IsTracked(string username)
@@ -87,20 +90,15 @@ public class PositionService
         return normalizedUsername != null && _trackedPlayers.ContainsKey(normalizedUsername);
     }
 
-    public static string? NormalizeUsername(string? username)
-    {
-        if (string.IsNullOrWhiteSpace(username))
-            return null;
-
-        return username.Trim().ToUpperInvariant();
-    }
+    public static string? NormalizeUsername(string? username) =>
+        string.IsNullOrWhiteSpace(username) ? null : username.Trim().ToUpperInvariant();
 
     private async Task<WorldPositions?> FetchPositionsAsync()
     {
         try
         {
-            var stringResponse = await _httpClient.GetStringAsync(_endpointUrl);
-            return _converter(stringResponse);
+            var response = await _httpClient.GetStringAsync(_endpointUrl);
+            return _converter(response);
         }
         catch (Exception ex)
         {
@@ -112,16 +110,22 @@ public class PositionService
     public async Task StartTrackingLoop(CancellationToken ct, int milliseconds = 1010)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(milliseconds));
-        while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct))
+        try
         {
-            try
+            while (await timer.WaitForNextTickAsync(ct))
             {
-                await Track();
+                try
+                {
+                    await Track();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Error in tracking loop: {ex.Message}");
+                }
             }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"Error in tracking loop: {ex.Message}");
-            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
     }
 }

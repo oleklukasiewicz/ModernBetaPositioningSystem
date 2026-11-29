@@ -15,7 +15,7 @@ namespace ModernBetaPositioningSystem.ResponseModels
         public Guid? LastLeftFeatureId { get; set; }
         public PlayerRouteResponseModel(PlayerRoute playerRoute)
         {
-            Username = playerRoute?.Username;
+            Username = playerRoute?.Username ?? string.Empty;
             Route = new RouteResponseModel(playerRoute?.Route);
             Position = new PositionResponseModel(playerRoute?.Position);
             CurrentFeature = new FeatureResponseModel(playerRoute?.CurrentFeature);

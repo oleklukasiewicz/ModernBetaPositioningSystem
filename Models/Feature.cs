@@ -35,8 +35,10 @@ public class Feature
         (MinX, MaxX) = (Math.Min(_start.X, _end.X), Math.Max(_start.X, _end.X));
         (MinY, MaxY) = (Math.Min(_start.Y, _end.Y), Math.Max(_start.Y, _end.Y));
         (MinZ, MaxZ) = (Math.Min(_start.Z, _end.Z), Math.Max(_start.Z, _end.Z));
-        (CenterX, CenterY, CenterZ) = ((MinX + MaxX) / 2.0, (MinY + MaxY) / 2.0, (MinZ + MaxZ) / 2.0);
+        (CenterX, CenterY, CenterZ) = (Midpoint(MinX, MaxX), Midpoint(MinY, MaxY), Midpoint(MinZ, MaxZ));
     }
+
+    private static double Midpoint(long min, long max) => min / 2.0 + max / 2.0;
 
     public double DistanceFrom(Position p) =>
         Math.Sqrt(
@@ -44,45 +46,52 @@ public class Feature
             DistanceSquaredAxis(MinY, MaxY, p.Y) +
             DistanceSquaredAxis(MinZ, MaxZ, p.Z));
 
-    private static double DistanceSquaredAxis(long min, long max, long value) =>
-        Math.Pow(Math.Max(0, Math.Max(min - value, value - max)), 2);
+    private static double DistanceSquaredAxis(long min, long max, long value)
+    {
+        var distance = value < min ? (double)min - value : value > max ? (double)value - max : 0;
+        return distance * distance;
+    }
 
-    public double DistanceSquaredToCenterFrom(Position p) =>
-        Math.Pow(p.X - CenterX, 2) + Math.Pow(p.Y - CenterY, 2) + Math.Pow(p.Z - CenterZ, 2);
+    public double DistanceSquaredToCenterFrom(Position p)
+    {
+        var x = p.X - CenterX;
+        var y = p.Y - CenterY;
+        var z = p.Z - CenterZ;
+        return x * x + y * y + z * z;
+    }
 
     public int GetDirection(PlayerPosition pos)
     {
-        if (pos.ActualPosition == null || pos.PreviousPosition == null || pos.MovementVector == null)
+        var current = pos.ActualPosition;
+        var previous = pos.PreviousPosition;
+        var movement = pos.MovementVector;
+        if (movement.X == 0 && movement.Y == 0 && movement.Z == 0)
             return 0;
 
-        var dir = pos.MovementVector;
-        if (dir.X == 0 && dir.Y == 0 && dir.Z == 0)
-            return 0;
+        if (IsLocationInFeature(current))
+            return DistanceSquaredToCenterFrom(current).CompareTo(DistanceSquaredToCenterFrom(previous));
 
-        if (IsLocationInFeature(pos.ActualPosition))
-            return DistanceSquaredToCenterFrom(pos.ActualPosition).CompareTo(DistanceSquaredToCenterFrom(pos.PreviousPosition));
-
-        if (TryGetRayIntersection(pos.ActualPosition, dir, out double tMin, out double tMax))
-            return (tMax >= 0 && tMin > 0) ? -1 : (tMax < 0 ? 1 : 0);
+        if (TryGetRayIntersection(current, movement, out var tMin, out var tMax))
+            return tMax >= 0 && tMin > 0 ? -1 : tMax < 0 ? 1 : 0;
 
         return 0;
     }
 
     public bool IsLocationInFeature(Position p) =>
-        IsInsideAxis(p.X, MinX - BoundsPadding, MaxX + BoundsPadding) &&
-        IsInsideAxis(p.Y, MinY - BoundsPadding, MaxY + BoundsPadding) &&
-        IsInsideAxis(p.Z, MinZ - BoundsPadding, MaxZ + BoundsPadding);
+        IsInsideAxis(p.X, MinX - (double)BoundsPadding, MaxX + (double)BoundsPadding) &&
+        IsInsideAxis(p.Y, MinY - (double)BoundsPadding, MaxY + (double)BoundsPadding) &&
+        IsInsideAxis(p.Z, MinZ - (double)BoundsPadding, MaxZ + (double)BoundsPadding);
 
-    private static bool IsInsideAxis(long value, long min, long max) => value >= min && value <= max;
+    private static bool IsInsideAxis(long value, double min, double max) => value >= min && value <= max;
 
     private bool TryGetRayIntersection(Position origin, Position dir, out double tMin, out double tMax)
     {
-        var minX = MinX - BoundsPadding;
-        var maxX = MaxX + BoundsPadding;
-        var minY = MinY - BoundsPadding;
-        var maxY = MaxY + BoundsPadding;
-        var minZ = MinZ - BoundsPadding;
-        var maxZ = MaxZ + BoundsPadding;
+        var minX = MinX - (double)BoundsPadding;
+        var maxX = MaxX + (double)BoundsPadding;
+        var minY = MinY - (double)BoundsPadding;
+        var maxY = MaxY + (double)BoundsPadding;
+        var minZ = MinZ - (double)BoundsPadding;
+        var maxZ = MaxZ + (double)BoundsPadding;
 
         (tMin, tMax) = (double.NegativeInfinity, double.PositiveInfinity);
 
@@ -129,14 +138,16 @@ public class Feature
 
     public bool IsApproaching(PlayerPosition pos) => GetDirection(pos) < 0;
 
-    public bool IsHeadingTo(PlayerPosition pos) =>
-        pos.ActualPosition != null && pos.MovementVector != null &&
-        ((CenterX - pos.ActualPosition.X) * pos.MovementVector.X +
-         (CenterY - pos.ActualPosition.Y) * pos.MovementVector.Y +
-         (CenterZ - pos.ActualPosition.Z) * pos.MovementVector.Z) > 0;
+    public bool IsHeadingTo(PlayerPosition pos)
+    {
+        var movement = pos.MovementVector;
+        return ((CenterX - pos.ActualPosition.X) * movement.X +
+                (CenterY - pos.ActualPosition.Y) * movement.Y +
+                (CenterZ - pos.ActualPosition.Z) * movement.Z) > 0;
+    }
 
     public bool IsInRange(Position p, Position r) =>
-        p.X >= MinX - r.X && p.X <= MaxX + r.X &&
-        p.Y >= MinY - r.Y && p.Y <= MaxY + r.Y &&
-        p.Z >= MinZ - r.Z && p.Z <= MaxZ + r.Z;
+        p.X >= MinX - (double)r.X && p.X <= MaxX + (double)r.X &&
+        p.Y >= MinY - (double)r.Y && p.Y <= MaxY + (double)r.Y &&
+        p.Z >= MinZ - (double)r.Z && p.Z <= MaxZ + (double)r.Z;
 }

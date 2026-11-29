@@ -1,21 +1,19 @@
-using ModernBetaPositioningSystem.Models;
+﻿using ModernBetaPositioningSystem.Models;
 
 namespace ModernBetaPositioningSystem.Services;
 
 public static class RoutePositionChecker
 {
-    public static CheckState Get(PlayerRoute pr, Feature feature, PlayerPosition pos)
+    public static CheckState Get(PlayerRoute playerRoute, Feature feature, PlayerPosition position)
     {
-        bool isInside = feature.IsLocationInFeature(pos.ActualPosition);
-        bool isApproaching = feature.IsApproaching(pos);
-        bool isLeaving = feature.IsLeaving(pos);
+        var isInside = feature.IsLocationInFeature(position.ActualPosition);
+        var direction = feature.GetDirection(position);
+        var isApproaching = direction < 0;
+        var isLeaving = direction > 0;
+        var wasInside = playerRoute.FeatureInsideState.TryGetValue(feature.Id, out var previousInside) && previousInside;
+        var wasCurrent = playerRoute.CurrentFeature?.Id == feature.Id;
 
-        pr.FeatureInsideState.TryGetValue(feature.Id, out bool wasInsidePreviously);
-        bool wasCurrent = pr.CurrentFeature?.Id == feature.Id;
-        bool didLeave = !isInside && isLeaving && (wasCurrent || wasInsidePreviously);
-
-        pr.FeatureInsideState[feature.Id] = isInside;
-
-        return new CheckState(isInside, isApproaching, didLeave);
+        playerRoute.FeatureInsideState[feature.Id] = isInside;
+        return new CheckState(isInside, isApproaching, !isInside && isLeaving && (wasCurrent || wasInside));
     }
 }

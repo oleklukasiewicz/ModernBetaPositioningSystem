@@ -1,4 +1,4 @@
-using ModernBetaPositioningSystem.Models;
+﻿using ModernBetaPositioningSystem.Models;
 using Route = ModernBetaPositioningSystem.Models.Route;
 
 namespace ModernBetaPositioningSystem.Services;
@@ -11,12 +11,19 @@ public static class RouteGeometry
         if (checkpoints.Count == 0)
             return double.MaxValue;
 
+        var point = position.ActualPosition;
         if (checkpoints.Count == 1)
-            return checkpoints[0].DistanceFrom(position.ActualPosition);
+            return checkpoints[0].DistanceFrom(point);
 
-        return checkpoints
-            .Zip(checkpoints.Skip(1), (start, end) => DistanceToSegment(position.ActualPosition, start, end))
-            .Min();
+        var closestDistance = double.PositiveInfinity;
+        for (var index = 1; index < checkpoints.Count; index++)
+        {
+            var distance = DistanceToSegment(point, checkpoints[index - 1], checkpoints[index]);
+            if (distance < closestDistance)
+                closestDistance = distance;
+        }
+
+        return closestDistance;
     }
 
     public static double DistanceToSegment(Position point, Feature start, Feature end)
@@ -24,31 +31,21 @@ public static class RouteGeometry
         var startX = start.CenterX;
         var startY = start.CenterY;
         var startZ = start.CenterZ;
-
         var abX = end.CenterX - startX;
         var abY = end.CenterY - startY;
         var abZ = end.CenterZ - startZ;
-        var abLengthSquared = abX * abX + abY * abY + abZ * abZ;
+        var lengthSquared = abX * abX + abY * abY + abZ * abZ;
 
-        if (abLengthSquared == 0)
+        if (lengthSquared == 0)
             return start.DistanceFrom(point);
 
         var apX = point.X - startX;
         var apY = point.Y - startY;
         var apZ = point.Z - startZ;
-        var t = Math.Clamp(
-            (apX * abX + apY * abY + apZ * abZ) / abLengthSquared,
-            0,
-            1);
-
-        var projected = new Position(
-            (long)(startX + t * abX),
-            (long)(startY + t * abY),
-            (long)(startZ + t * abZ));
-
-        var dx = point.X - projected.X;
-        var dy = point.Y - projected.Y;
-        var dz = point.Z - projected.Z;
+        var amount = Math.Clamp((apX * abX + apY * abY + apZ * abZ) / lengthSquared, 0, 1);
+        var dx = point.X - (startX + amount * abX);
+        var dy = point.Y - (startY + amount * abY);
+        var dz = point.Z - (startZ + amount * abZ);
         return Math.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 }
