@@ -11,4 +11,5 @@ public class PlayerRoute
     public DateTime? OffRouteSince { get; set; }
     public bool IsJustAdded { get; set; }
     public Guid? LastLeftFeatureId { get; set; }
+    public Dictionary<Guid, bool> FeatureInsideState { get; set; } = new();
 }

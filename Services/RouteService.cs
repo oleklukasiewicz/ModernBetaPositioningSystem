@@ -11,9 +11,8 @@ public class RouteService
     private readonly int _graceSec;
     private readonly Position _rangeThreshold;
 
-    private readonly ConcurrentDictionary<Guid, Feature> _features = new();
-    private readonly ConcurrentDictionary<Guid, Route> _routes = new();
-    private readonly ConcurrentDictionary<(string Username, Guid RouteId), PlayerRoute> _playerRoutes = new();
+    private readonly RouteRegistry _routeRegistry = new();
+    private readonly PlayerRouteIndex _playerRouteState = new();
 
     public event EventHandler<PlayerRouteFeatureApproachingEventArgs>? OnApproach;
     public event EventHandler<PlayerRouteFeatureLeavingEventArgs>? OnLeave;
@@ -32,9 +31,7 @@ public class RouteService
 
     public void AddRoute(Route route)
     {
-        _routes[route.Id] = route;
-        foreach (var cp in route.Checkpoints)
-            _features[cp.Id] = cp;
+        _routeRegistry.Add(route);
     }
     public void AddRoute(List<Route> routes)
     {
@@ -42,99 +39,110 @@ public class RouteService
             AddRoute(route);
     }
 
-    public Feature? GetClosestFeature(Position position)
-    {
-        Feature? closest = null;
-        double minDist = double.MaxValue;
-
-        foreach (var feature in _features.Values)
-        {
-            double dist = feature.DistanceFrom(position);
-            if (dist < minDist)
-            {
-                minDist = dist;
-                closest = feature;
-            }
-        }
-        return closest;
-    }
+    public Feature? GetClosestFeature(Position position) =>
+        _routeRegistry.GetClosest(position);
 
     public PlayerRoute? AddPlayerRoute(PlayerRoute pr)
     {
-        if (!_playerRoutes.TryAdd(GetPlayerRouteKey(pr.Username, pr.Route.Id), pr)) return null;
-        OnPlayerRouteAdded?.Invoke(this, new PlayerRouteAddedEventArgs(pr));
-        return pr;
+        var added = _playerRouteState.Add(pr);
+        if (added != null)
+            OnPlayerRouteAdded?.Invoke(this, new PlayerRouteAddedEventArgs(added));
+
+        return added;
     }
 
     public void RemovePlayerRoute(PlayerRoute pr)
     {
-        if (_playerRoutes.TryRemove(GetPlayerRouteKey(pr.Username, pr.Route.Id), out _))
+        if (_playerRouteState.Remove(pr))
             OnPlayerRouteDisposed?.Invoke(this, new PlayerRouteDisposedEventArgs(pr));
     }
-    public Route FindRouteById(Guid routeId) => _routes.TryGetValue(routeId, out var route) ? route : null!;
+
+    public Route FindRouteById(Guid routeId) => _routeRegistry.Find(routeId) ?? null!;
     public Feature AddRoutesFromTransfers(Feature feature)
     {
         if (feature.TransfersId == null || feature.TransfersId.Count == 0)
             return feature;
+
         foreach (var transferId in feature.TransfersId)
-        {
-            var route = FindRouteById(transferId);
-            var routeCopy = route != null ? new Route
-            {
-                Id = route.Id,
-                Name = route.Name,
-                IsRailway = route.IsRailway,
-                Tags = route.Tags
-            } : null;
-            var isExistingTransfer = feature.Transfers?.Any(t => t.Id == transferId) ?? false;
-            if (route != null && !isExistingTransfer)
-                feature.Transfers!.Add(routeCopy);
-        }
+            AddRouteTransfer(feature, transferId);
+
         return feature;
+    }
+
+    private void AddRouteTransfer(Feature feature, Guid transferId)
+    {
+        var route = FindRouteById(transferId);
+        if (route == null)
+            return;
+
+        if (feature.Transfers?.Any(transfer => transfer.Id == transferId) == true)
+            return;
+
+        feature.Transfers ??= new List<Route>();
+        feature.Transfers.Add(new Route
+        {
+            Id = route.Id,
+            Name = route.Name,
+            IsRailway = route.IsRailway,
+            Tags = route.Tags
+        });
     }
     public void DetectCheckpoint(PlayerPosition pos, Feature? closest, PlayerRoute pr)
     {
-        if (!CanProcessCheckpoint(pos, closest))
-            return;
-
-        var checkpoints = pr.Route.Checkpoints;
-        int index = checkpoints.FindIndex(f => f.Id == closest!.Id);
-
-        if (index == -1 || (pr.Route.IsRailway && !pos.IsInMinecart))
+        var checkpointIndex = GetCheckpointIndex(pr, pos, closest);
+        if (checkpointIndex < 0)
             return;
 
         var previousCurrent = pr.CurrentFeature;
         var previousHeading = pr.HeadingTo;
-        bool isInside = closest.IsLocationInFeature(pos.ActualPosition);
-        bool isApproaching = closest.IsApproaching(pos);
-        bool isLeaving = closest.IsLeaving(pos);
-        //add routes to transfers
-        AddRoutesFromTransfers(closest);
+        var check = RoutePositionChecker.Get(pr, closest!, pos);
 
-        OnPlayerRouteUpdate?.Invoke(this, new PlayerRouteUpdateEventArgs(pr, isApproaching, isLeaving, isInside));
-        UpdateCurrentFeature(pr, closest, isInside, isLeaving);
-        UpdateHeading(pr, checkpoints, index, pos);
+        AddRoutesFromTransfers(closest!);
+        OnPlayerRouteUpdate?.Invoke(this, new PlayerRouteUpdateEventArgs(pr, check.IsApproaching, check.DidLeave, check.IsInside));
+
+        UpdateCurrentFeature(pr, closest!, check.IsInside, check.DidLeave);
+        UpdateHeading(pr, checkpointIndex, pos);
 
         if (pr.IsJustAdded)
         {
-            NotifyHeadingChange(pr, previousHeading);
             pr.IsJustAdded = false;
+            NotifyHeadingChange(pr, previousHeading);
             return;
         }
 
-        if (isApproaching && previousCurrent?.Id != pr.CurrentFeature?.Id)
-            OnApproach?.Invoke(this, new PlayerRouteFeatureApproachingEventArgs(pr, closest, isInside));
+        NotifyApproach(pr, closest!, previousCurrent, check);
+        NotifyLeave(pr, closest!, check);
+        NotifyFeatureChanged(pr, previousCurrent);
+        NotifyHeadingChange(pr, previousHeading);
+    }
 
-        if (isLeaving && pr.CurrentFeature == null && pr.LastLeftFeatureId != closest.Id)
-        {
-            pr.LastLeftFeatureId = closest.Id;
-            OnLeave?.Invoke(this, new PlayerRouteFeatureLeavingEventArgs(pr, closest));
-        }
+    private int GetCheckpointIndex(PlayerRoute pr, PlayerPosition pos, Feature? closest)
+    {
+        if (!CanProcessCheckpoint(pos, closest) || (pr.Route.IsRailway && !pos.IsInMinecart))
+            return -1;
 
+        return pr.Route.Checkpoints.FindIndex(feature => feature.Id == closest!.Id);
+    }
+
+    private void NotifyApproach(PlayerRoute pr, Feature closest, Feature? previousCurrent, CheckState check)
+    {
+        if (check.IsApproaching && previousCurrent?.Id != pr.CurrentFeature?.Id)
+            OnApproach?.Invoke(this, new PlayerRouteFeatureApproachingEventArgs(pr, closest, check.IsInside));
+    }
+
+    private void NotifyLeave(PlayerRoute pr, Feature closest, CheckState check)
+    {
+        if (!check.DidLeave || pr.CurrentFeature != null || pr.LastLeftFeatureId == closest.Id)
+            return;
+
+        pr.LastLeftFeatureId = closest.Id;
+        OnLeave?.Invoke(this, new PlayerRouteFeatureLeavingEventArgs(pr, closest));
+    }
+
+    private void NotifyFeatureChanged(PlayerRoute pr, Feature? previousCurrent)
+    {
         if (previousCurrent?.Id != pr.CurrentFeature?.Id)
             OnFeatureChanged?.Invoke(this, new PlayerRouteFeatureChangedEventArgs(pr, previousCurrent));
-
-        NotifyHeadingChange(pr, previousHeading);
     }
 
     private bool CanProcessCheckpoint(PlayerPosition pos, Feature? closest) =>
@@ -158,19 +166,26 @@ public class RouteService
             pr.CurrentFeature = null;
     }
 
-    private void UpdateHeading(PlayerRoute pr, List<Feature> checkpoints, int index, PlayerPosition pos)
+    private void UpdateHeading(PlayerRoute pr, int index, PlayerPosition pos)
     {
-        var next = index + 1 < checkpoints.Count ? checkpoints[index + 1] : null;
-        var previous = index - 1 >= 0 ? checkpoints[index - 1] : null;
+        var checkpoints = pr.Route.Checkpoints;
 
-        if (next?.IsHeadingTo(pos) == true)
+        if (index - 1 >= 0)
         {
-            pr.HeadingTo = next;
-            return;
+            var previous = checkpoints[index - 1];
+            if (previous.IsHeadingTo(pos))
+            {
+                pr.HeadingTo = previous;
+                return;
+            }
         }
 
-        if (previous?.IsHeadingTo(pos) == true)
-            pr.HeadingTo = previous;
+        if (index + 1 < checkpoints.Count)
+        {
+            var next = checkpoints[index + 1];
+            if (next.IsHeadingTo(pos))
+                pr.HeadingTo = next;
+        }
     }
 
     private void NotifyHeadingChange(PlayerRoute pr, Feature? previousHeading)
@@ -183,42 +198,53 @@ public class RouteService
     {
         RemoveOffRoutePlayers(pos);
 
-        if (closest == null || closest.DistanceFrom(pos.ActualPosition) > _maxDist)
+        if (IsNearNoRoute(pos, closest))
             return;
 
-        foreach (var route in _routes.Values)
+        foreach (var route in FindRoutesForFeature(pos, closest!))
         {
-            if (route.IsRailway && !pos.IsInMinecart)
-                continue;
-
-            if (!route.Checkpoints.Exists(checkpoint => checkpoint.Id == closest.Id))
-                continue;
-
-            var playerRoute = _playerRoutes.GetOrAdd(GetPlayerRouteKey(pos.Username, route.Id), _ => CreatePlayerRoute(pos, route));
+            var playerRoute = GetOrCreatePlayerRoute(pos, route);
             playerRoute.Position = pos;
             DetectCheckpoint(pos, closest, playerRoute);
         }
+    }
+
+    private bool IsNearNoRoute(PlayerPosition pos, Feature? closest) =>
+        closest == null || closest.DistanceFrom(pos.ActualPosition) > _maxDist;
+
+    private IEnumerable<Route> FindRoutesForFeature(PlayerPosition pos, Feature closest) =>
+        _routeRegistry.FindForFeature(pos, closest);
+
+    private PlayerRoute GetOrCreatePlayerRoute(PlayerPosition pos, Route route)
+    {
+        var (playerRoute, wasCreated) = _playerRouteState.GetOrCreate(pos, route);
+
+        if (wasCreated)
+            OnPlayerRouteAdded?.Invoke(this, new PlayerRouteAddedEventArgs(playerRoute));
+
+        return playerRoute;
     }
 
     private void RemoveOffRoutePlayers(PlayerPosition pos)
     {
         var now = DateTime.Now;
 
-        foreach (var playerRoute in _playerRoutes.Values.ToList())
+        foreach (var playerRoute in _playerRouteState.GetForPlayer(pos.Username))
+            UpdateOffRouteState(pos, playerRoute, now);
+    }
+
+    private void UpdateOffRouteState(PlayerPosition pos, PlayerRoute playerRoute, DateTime now)
+    {
+        if (IsOnRoute(pos, playerRoute))
         {
-            if (!string.Equals(playerRoute.Username, pos.Username, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (IsOnRoute(pos, playerRoute))
-            {
-                playerRoute.OffRouteSince = null;
-                continue;
-            }
-
-            playerRoute.OffRouteSince ??= now;
-            if (HasExceededGracePeriod(pos, playerRoute, now))
-                RemovePlayerRoute(playerRoute);
+            playerRoute.OffRouteSince = null;
+            return;
         }
+
+        playerRoute.OffRouteSince ??= now;
+
+        if (HasExceededGracePeriod(pos, playerRoute, now))
+            RemovePlayerRoute(playerRoute);
     }
 
     private bool IsOnRoute(PlayerPosition pos, PlayerRoute playerRoute)
@@ -234,63 +260,6 @@ public class RouteService
         return elapsed >= effectiveGrace;
     }
 
-    private PlayerRoute CreatePlayerRoute(PlayerPosition pos, Route route)
-    {
-        var newPlayerRoute = new PlayerRoute { Username = pos.Username, Route = route, IsJustAdded = true };
-        OnPlayerRouteAdded?.Invoke(this, new PlayerRouteAddedEventArgs(newPlayerRoute));
-        return newPlayerRoute;
-    }
-
-    private static (string Username, Guid RouteId) GetPlayerRouteKey(string username, Guid routeId)
-    {
-        return (PositionService.NormalizeUsername(username) ?? string.Empty, routeId);
-    }
-
-    private double GetDistanceToRoute(PlayerPosition pos, Route route)
-    {
-        var features = route?.Checkpoints;
-        if (features == null || features.Count == 0 || pos?.ActualPosition == null)
-            return double.MaxValue;
-
-        if (features.Count == 1)
-            return features[0].DistanceFrom(pos.ActualPosition);
-
-        double minDistance = double.MaxValue;
-
-        for (int i = 0; i < features.Count - 1; i++)
-        {
-            double dist = DistanceToSegment(pos.ActualPosition, features[i], features[i + 1]);
-            if (dist < minDistance) minDistance = dist;
-        }
-
-        return minDistance;
-    }
-
-    private double DistanceToSegment(Position p, Feature f1, Feature f2)
-    {
-        double ax = f1.CenterX, ay = f1.CenterY, az = f1.CenterZ;
-        double bx = f2.CenterX, by = f2.CenterY, bz = f2.CenterZ;
-
-        double abx = bx - ax, aby = by - ay, abz = bz - az;
-        double apx = p.X - ax, apy = p.Y - ay, apz = p.Z - az;
-        double abLenSq = abx * abx + aby * aby + abz * abz;
-
-        if (abLenSq == 0)
-            return f1.DistanceFrom(p);
-
-        double t = Math.Clamp((apx * abx + apy * aby + apz * abz) / abLenSq, 0.0, 1.0);
-
-        Position projPoint = new()
-        {
-            X = (long)(ax + t * abx),
-            Y = (long)(ay + t * aby),
-            Z = (long)(az + t * abz)
-        };
-
-        double dx = p.X - projPoint.X;
-        double dy = p.Y - projPoint.Y;
-        double dz = p.Z - projPoint.Z;
-
-        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
-    }
+    private double GetDistanceToRoute(PlayerPosition pos, Route route) =>
+        RouteGeometry.DistanceToRoute(pos, route);
 }

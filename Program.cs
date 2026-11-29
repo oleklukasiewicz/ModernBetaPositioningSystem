@@ -88,7 +88,6 @@ static class RouteEventRegistrations
                 IsInsideApproachingFeature = data.IsInsideApproachingFeature
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnStation", response);
-            var jsonResponse = System.Text.Json.JsonSerializer.Serialize(response);
         };
 
         routeService.OnLeave += async (_, data) =>
@@ -104,7 +103,6 @@ static class RouteEventRegistrations
                 NextStation = new FeatureResponseModel(data.PlayerRoute.HeadingTo)
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnNextStation", response);
-            var jsonResponse = System.Text.Json.JsonSerializer.Serialize(response);
         };
 
         routeService.OnPlayerRouteAdded += async (_, data) =>
