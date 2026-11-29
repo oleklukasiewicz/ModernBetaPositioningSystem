@@ -207,7 +207,11 @@ public class RouteService
     private void UpdateOffRoutePlayers(PlayerPosition position)
     {
         var currentTime = DateTime.UtcNow;
-        foreach (var playerRoute in _playerRoutes.GetForPlayer(position.Username))
+        var playerRoutes = _playerRoutes.GetForPlayer(position.Username);
+        if (playerRoutes == null)
+            return;
+
+        foreach (var playerRoute in playerRoutes.Values)
         {
             if (IsOnRoute(position, playerRoute))
             {

@@ -68,15 +68,13 @@ public sealed class PlayerRouteIndex
         }
     }
 
-    public IEnumerable<PlayerRoute> GetForPlayer(string username)
+    public Dictionary<Guid, PlayerRoute>? GetForPlayer(string username)
     {
         var key = PositionService.NormalizeUsername(username);
         if (key == null)
-            return Array.Empty<PlayerRoute>();
+            return null;
 
         lock (_gate)
-            return _routesByPlayer.TryGetValue(key, out var routes)
-                ? routes.Values.ToArray()
-                : Array.Empty<PlayerRoute>();
+            return _routesByPlayer.TryGetValue(key, out var routes) ? routes : null;
     }
 }

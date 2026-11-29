@@ -45,7 +45,7 @@ public class PositionService
         {
             var worldPositions = await FetchPositionsAsync();
             if (worldPositions?.Players == null)
-                return _trackedPlayers.Values.ToList();
+                return new List<PlayerPosition>(_trackedPlayers.Values);
 
             var activeUsernames = new HashSet<string>(StringComparer.Ordinal);
             foreach (var position in worldPositions.Players)
@@ -74,7 +74,7 @@ public class PositionService
                     OnPlayerPositionDisposed?.Invoke(this, new PlayerPositionDisposedEventArgs(removed));
             }
 
-            var result = _trackedPlayers.Values.ToList();
+            var result = new List<PlayerPosition>(_trackedPlayers.Values);
             OnPositionsFetched?.Invoke(this, new PlayerPositionsFetchedEventArgs(result));
             return result;
         }

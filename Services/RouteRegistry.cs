@@ -47,7 +47,11 @@ public class RouteRegistry
             }
 
             if (changed)
-                Volatile.Write(ref _featureIndex, BuildFeatureIndex(_features.Values.ToArray()));
+            {
+                var features = new Feature[_features.Count];
+                _features.Values.CopyTo(features, 0);
+                Volatile.Write(ref _featureIndex, BuildFeatureIndex(features));
+            }
         }
     }
 
@@ -79,17 +83,31 @@ public class RouteRegistry
         return closest;
     }
 
-    public IEnumerable<Route> FindForFeature(PlayerPosition position, Feature feature)
+    public List<Route> FindForFeature(PlayerPosition position, Feature feature)
     {
         lock (_gate)
         {
             if (!_routesByFeature.TryGetValue(feature.Id, out var routes))
-                return Array.Empty<Route>();
+                return EmptyRoutes;
 
-            var isInMinecart = position.IsInMinecart;
-            return routes.Where(route => !route.IsRailway || isInMinecart).ToArray();
+            if (position.IsInMinecart)
+                return routes;
+
+            if (routes.All(route => !route.IsRailway))
+                return routes;
+
+            var regularRoutes = new List<Route>(routes.Count);
+            foreach (var route in routes)
+            {
+                if (!route.IsRailway)
+                    regularRoutes.Add(route);
+            }
+
+            return regularRoutes;
         }
     }
+
+    private static readonly List<Route> EmptyRoutes = new();
 
     private void RemoveRouteIndexes(Route route)
     {
