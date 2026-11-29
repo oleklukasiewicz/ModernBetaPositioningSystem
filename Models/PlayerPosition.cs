@@ -16,7 +16,10 @@ public class PlayerPosition
                 return 0;
 
             var movementVector = MovementVector;
-            return (float)Math.Sqrt(movementVector.X * movementVector.X + movementVector.Y * movementVector.Y + movementVector.Z * movementVector.Z);
+            var x = (double)movementVector.X;
+            var y = (double)movementVector.Y;
+            var z = (double)movementVector.Z;
+            return (float)Math.Sqrt(x * x + y * y + z * z);
         }
     }
 
@@ -51,16 +54,30 @@ public class PlayerPosition
         UpdatePosition(position);
     }
 
+    private PlayerPosition(string username, Position actualPosition, Position previousPosition)
+    {
+        Username = username;
+        ActualPosition = actualPosition;
+        PreviousPosition = previousPosition;
+        EnsureTimestamp(actualPosition);
+    }
+
     public PlayerPosition UpdatePosition(Position newPosition)
     {
         PreviousPosition = ActualPosition;
         ActualPosition = newPosition;
-
-        if (ActualPosition.Time == null)
-            ActualPosition.Time = DateTime.Now;
-
+        EnsureTimestamp(ActualPosition);
         return this;
     }
+
+    internal PlayerPosition WithPosition(Position position)
+    {
+        EnsureTimestamp(position);
+        return new PlayerPosition(Username, position, ActualPosition);
+    }
+
+    private static void EnsureTimestamp(Position position) =>
+        position.Time ??= DateTime.Now;
 
     public override string ToString()
     {

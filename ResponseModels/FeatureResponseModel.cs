@@ -1,5 +1,4 @@
 ﻿using ModernBetaPositioningSystem.Models;
-using Route = ModernBetaPositioningSystem.Models.Route;
 
 namespace ModernBetaPositioningSystem.ResponseModels
 {
@@ -11,7 +10,7 @@ namespace ModernBetaPositioningSystem.ResponseModels
         public PositionResponseModel EndPosition { get; set; }
         public List<Tag>? Tags { get; set; } = new();
         public List<RouteSimpleResponseModel>? Transfers { get; set; }
-        public FeatureResponseModel(Feature feature)
+        public FeatureResponseModel(Feature? feature)
         {
             Id = feature?.Id ?? Guid.Empty;
             Name = feature?.Name ?? string.Empty;
