@@ -31,6 +31,8 @@ public class RouteService
 
     public void AddRoute(List<Route> routes) => _routeRegistry.AddRange(routes);
 
+    public List<Route> GetRoutes() => _routeRegistry.GetAll();
+
     public Feature? GetClosestFeature(Position position) => _routeRegistry.GetClosest(position);
 
     public PlayerRoute? AddPlayerRoute(PlayerRoute playerRoute)

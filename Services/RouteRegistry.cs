@@ -61,6 +61,12 @@ public class RouteRegistry
             return _routes.TryGetValue(routeId, out var route) ? route : null;
     }
 
+    public List<Route> GetAll()
+    {
+        lock (_gate)
+            return _routes.Values.ToList();
+    }
+
     internal int? GetCheckpointIndex(Guid routeId, Guid featureId)
     {
         lock (_gate)
