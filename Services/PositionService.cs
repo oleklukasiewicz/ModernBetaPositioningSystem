@@ -84,7 +84,7 @@ public class PositionService
         }
     }
 
-    public bool IsTracked(string username)
+    public bool IsTracked(string? username)
     {
         var normalizedUsername = NormalizeUsername(username);
         return normalizedUsername != null && _trackedPlayers.ContainsKey(normalizedUsername);

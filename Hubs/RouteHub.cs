@@ -15,14 +15,16 @@ public class RouteHub : Hub
         _routeService = routeService;
     }
 
-    public HelloResponseModel Hello(string username)
+    public List<RouteResponseModel> GetNetworkRoutes() =>
+        _routeService.GetRoutes()
+            .Select(route => new RouteResponseModel(route))
+            .ToList();
+
+    public HelloResponseModel Hello(string? username)
     {
         return new HelloResponseModel
         {
-            IsTracked = _positionService.IsTracked(username),
-            Routes = _routeService.GetRoutes()
-                .Select(route => new RouteResponseModel(route))
-                .ToList()
+            IsTracked = _positionService.IsTracked(username)
         };
     }
 
