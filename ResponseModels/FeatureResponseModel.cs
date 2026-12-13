@@ -10,7 +10,8 @@ namespace ModernBetaPositioningSystem.ResponseModels
         public PositionResponseModel EndPosition { get; set; }
         public List<Tag>? Tags { get; set; } = new();
         public List<RouteSimpleResponseModel>? Transfers { get; set; }
-        public FeatureResponseModel(Feature? feature)
+        public RouteSimpleResponseModel SourceRoute { get; set; }
+        public FeatureResponseModel(Feature? feature, Models.Route sourceRoute)
         {
             Id = feature?.Id ?? Guid.Empty;
             Name = feature?.Name ?? string.Empty;
@@ -18,6 +19,7 @@ namespace ModernBetaPositioningSystem.ResponseModels
             EndPosition = new PositionResponseModel(feature?.EndPosition);
             Tags = feature?.Tags;
             Transfers = feature?.Transfers?.Select(t => new RouteSimpleResponseModel(t)).ToList() ?? new List<RouteSimpleResponseModel>();
+            SourceRoute = new RouteSimpleResponseModel(sourceRoute);
         }
     }
 }

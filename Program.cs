@@ -86,7 +86,7 @@ static class RouteEventRegistrations
             var response = new
             {
                 PlayerRoute = new PlayerRouteResponseModel(eventArgs.PlayerRoute),
-                ApproachingFeature = new FeatureResponseModel(eventArgs.ApproachingFeature),
+                ApproachingFeature = new FeatureResponseModel(eventArgs.ApproachingFeature,eventArgs.PlayerRoute.Route),
                 IsInsideApproachingFeature = eventArgs.IsInsideApproachingFeature
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnStation", response);
@@ -103,7 +103,7 @@ static class RouteEventRegistrations
             var response = new
             {
                 PlayerRoute = new PlayerRouteResponseModel(eventArgs.PlayerRoute),
-                NextStation = new FeatureResponseModel(eventArgs.PlayerRoute.HeadingTo)
+                NextStation = new FeatureResponseModel(eventArgs.PlayerRoute.HeadingTo, eventArgs.PlayerRoute.Route)
             };
             await hubContext.Clients.Group(groupName).SendAsync("OnNextStation", response);
 

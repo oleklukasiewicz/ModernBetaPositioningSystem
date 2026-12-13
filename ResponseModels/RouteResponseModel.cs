@@ -14,7 +14,7 @@ namespace ModernBetaPositioningSystem.ResponseModels
         {
             Id = route?.Id ?? Guid.Empty;
             Name = route?.Name ?? string.Empty;
-            Checkpoints = route?.Checkpoints?.Select(c => new FeatureResponseModel(c)).ToList() ?? new List<FeatureResponseModel>();
+            Checkpoints = route?.Checkpoints?.Select(c => new FeatureResponseModel(c, route)).ToList() ?? new List<FeatureResponseModel>();
             IsRailway = route?.IsRailway ?? false;
             Tags = route?.Tags ?? new List<Tag>();
         }

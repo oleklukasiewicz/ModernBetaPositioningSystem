@@ -18,8 +18,8 @@ namespace ModernBetaPositioningSystem.ResponseModels
             Username = playerRoute?.Username ?? string.Empty;
             Route = new RouteResponseModel(playerRoute?.Route);
             Position = new PositionResponseModel(playerRoute?.Position);
-            CurrentFeature = new FeatureResponseModel(playerRoute?.CurrentFeature);
-            HeadingTo = new FeatureResponseModel(playerRoute?.HeadingTo);
+            CurrentFeature = new FeatureResponseModel(playerRoute?.CurrentFeature, playerRoute?.Route);
+            HeadingTo = new FeatureResponseModel(playerRoute?.HeadingTo, playerRoute?.Route);
             OffRouteSince = playerRoute?.OffRouteSince;
             IsJustAdded = playerRoute?.IsJustAdded ?? false;
             LastLeftFeatureId = playerRoute?.LastLeftFeatureId;
