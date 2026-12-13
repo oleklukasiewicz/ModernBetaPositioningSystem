@@ -12,13 +12,16 @@ public class PositionService
     private readonly ConcurrentDictionary<string, PlayerPosition> _trackedPlayers = new(StringComparer.Ordinal);
     private readonly Func<string, WorldPositions> _converter;
     private readonly SemaphoreSlim _trackingGate = new(1, 1);
+    private readonly int _maxFetchRetryCount;
+    private readonly int _fetchRetryDelayMs;
+    private volatile bool _stopTrackingRequested;
 
     public event EventHandler<PlayerPositionsFetchedEventArgs>? OnPositionsFetched;
     public event EventHandler<PlayerPositionUpdatedEventArgs>? OnPlayerPositionUpdated;
     public event EventHandler<PlayerPositionAddedEventArgs>? OnPlayerPositionAdded;
     public event EventHandler<PlayerPositionDisposedEventArgs>? OnPlayerPositionDisposed;
 
-    public PositionService(string endpointUrl, string apiKey, HttpClient? httpClient = null, Func<string, WorldPositions>? converter = null)
+    public PositionService(string endpointUrl, string apiKey, int maxFetchRetryCount = 0, int fetchRetryDelayMs = 1000, HttpClient? httpClient = null, Func<string, WorldPositions>? converter = null)
     {
         _endpointUrl = endpointUrl;
         _httpClient = httpClient ?? new HttpClient();
@@ -26,6 +29,8 @@ public class PositionService
             _httpClient.DefaultRequestHeaders.Add("X-API-Key", apiKey);
 
         _converter = converter ?? DeserializeWorldPositions;
+        _maxFetchRetryCount = maxFetchRetryCount < 0 ? 0 : maxFetchRetryCount;
+        _fetchRetryDelayMs = fetchRetryDelayMs < 0 ? 0 : fetchRetryDelayMs;
     }
 
     private static WorldPositions DeserializeWorldPositions(string payload)
@@ -95,16 +100,33 @@ public class PositionService
 
     private async Task<WorldPositions?> FetchPositionsAsync()
     {
-        try
+        for (var attempt = 0; attempt <= _maxFetchRetryCount; attempt++)
         {
-            var response = await _httpClient.GetStringAsync(_endpointUrl);
-            return _converter(response);
+            try
+            {
+                var response = await _httpClient.GetStringAsync(_endpointUrl);
+                return _converter(response);
+            }
+            catch (HttpRequestException ex) when (IsNonRetriableClientError(ex))
+            {
+                Console.Error.WriteLine($"Error fetching positions (non-retriable client error): {(int)ex.StatusCode!.Value} {ex.StatusCode}. Tracking loop will stop.");
+                _stopTrackingRequested = true;
+                return null;
+            }
+            catch (Exception ex)
+            {
+                var attemptNumber = attempt + 1;
+                var totalAttempts = _maxFetchRetryCount + 1;
+                Console.Error.WriteLine($"Error fetching positions (attempt {attemptNumber}/{totalAttempts}): {ex.Message}");
+
+                if (attempt == _maxFetchRetryCount)
+                    return null;
+
+                await DelayIfConfiguredAsync(CancellationToken.None);
+            }
         }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Error fetching positions: {ex.Message}");
-            return null;
-        }
+
+        return null;
     }
 
     public async Task StartTrackingLoop(CancellationToken ct, int milliseconds = 1010)
@@ -112,7 +134,7 @@ public class PositionService
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(milliseconds));
         try
         {
-            while (await timer.WaitForNextTickAsync(ct))
+            while (!_stopTrackingRequested && await timer.WaitForNextTickAsync(ct))
             {
                 try
                 {
@@ -121,11 +143,26 @@ public class PositionService
                 catch (Exception ex)
                 {
                     Console.Error.WriteLine($"Error in tracking loop: {ex.Message}");
+                    await DelayIfConfiguredAsync(ct);
                 }
             }
+
+            if (_stopTrackingRequested)
+                Console.Error.WriteLine("Stopping tracking loop due to a non-retriable fetch error.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
+    }
+
+    private static bool IsNonRetriableClientError(HttpRequestException ex) =>
+        ex.StatusCode.HasValue && (int)ex.StatusCode.Value == 401;
+
+    private async Task DelayIfConfiguredAsync(CancellationToken ct)
+    {
+        if (_fetchRetryDelayMs <= 0)
+            return;
+
+        await Task.Delay(_fetchRetryDelayMs, ct);
     }
 }

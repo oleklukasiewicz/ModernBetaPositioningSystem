@@ -10,7 +10,9 @@ ConfigureServices(builder);
 
 var url = builder.Configuration.GetValue<string>("ApiUrl") ?? string.Empty;
 var apiKey = builder.Configuration.GetValue<string>("ApiKey") ?? string.Empty;
-var positionService = new PositionService(url, apiKey);
+var maxFetchRetryCount = builder.Configuration.GetValue<int?>("PositionFetchMaxRetryCount") ?? 3;
+var fetchRetryDelayMs = builder.Configuration.GetValue<int?>("PositionFetchRetryDelayMs") ?? 1000;
+var positionService = new PositionService(url, apiKey, maxFetchRetryCount, fetchRetryDelayMs);
 builder.Services.AddSingleton(positionService);
 builder.Services.AddSingleton<RouteService>();
 
