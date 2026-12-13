@@ -27,9 +27,17 @@ public class RouteService
         _maxDistanceFromRoute = maxAllowedDistanceFromRoute;
     }
 
-    public void AddRoute(Route route) => _routeRegistry.Add(route);
+    public void AddRoute(Route route)
+    {
+        _routeRegistry.Add(route);
+        InitializeTransfers();
+    }
 
-    public void AddRoute(List<Route> routes) => _routeRegistry.AddRange(routes);
+    public void AddRoute(List<Route> routes)
+    {
+        _routeRegistry.AddRange(routes);
+        InitializeTransfers();
+    }
 
     public List<Route> GetRoutes() => _routeRegistry.GetAll();
 
@@ -50,7 +58,16 @@ public class RouteService
             OnPlayerRouteDisposed?.Invoke(this, new PlayerRouteDisposedEventArgs(playerRoute));
     }
 
-    public Route FindRouteById(Guid routeId) => _routeRegistry.Find(routeId) ?? null!;
+    public Route? FindRouteById(Guid routeId) => _routeRegistry.Find(routeId);
+
+    private void InitializeTransfers()
+    {
+        foreach (var route in _routeRegistry.GetAll())
+        {
+            foreach (var feature in route.Checkpoints)
+                AddRoutesFromTransfers(feature);
+        }
+    }
 
     public Feature AddRoutesFromTransfers(Feature feature)
     {
@@ -65,7 +82,10 @@ public class RouteService
 
             var route = FindRouteById(transferId);
             if (route == null)
+            {
+                Console.Error.WriteLine($"[CONFIG] Missing transfer route ID {transferId} for station '{feature.Name}' ({feature.Id}).");
                 continue;
+            }
 
             feature.Transfers.Add(new Route
             {
