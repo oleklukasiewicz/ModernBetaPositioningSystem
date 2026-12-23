@@ -1,5 +1,6 @@
-﻿using ModernBetaPositioningSystem.Events;
-using ModernBetaPositioningSystem.Models;
+﻿using ModernBetaPositioningSystem.Events.Positions;
+using ModernBetaPositioningSystem.Integration.Models;
+using ModernBetaPositioningSystem.Models.Positions;
 using System.Collections.Concurrent;
 using System.Text.Json;
 
@@ -7,162 +8,68 @@ namespace ModernBetaPositioningSystem.Services;
 
 public class PositionService
 {
-    private readonly string _endpointUrl;
-    private readonly HttpClient _httpClient;
-    private readonly ConcurrentDictionary<string, PlayerPosition> _trackedPlayers = new(StringComparer.Ordinal);
-    private readonly Func<string, WorldPositions> _converter;
-    private readonly SemaphoreSlim _trackingGate = new(1, 1);
-    private readonly int _maxFetchRetryCount;
-    private readonly int _fetchRetryDelayMs;
-    private volatile bool _stopTrackingRequested;
+    private Dictionary<string, PlayerPosition> _playerPositions { get; set; } = new();
+    private int _fetchInterval = 1000;
+    private Func<Task<IEnumerable<PlayerPosition>>>? _fetchPositions;
 
-    public event EventHandler<PlayerPositionsFetchedEventArgs>? OnPositionsFetched;
-    public event EventHandler<PlayerPositionUpdatedEventArgs>? OnPlayerPositionUpdated;
-    public event EventHandler<PlayerPositionAddedEventArgs>? OnPlayerPositionAdded;
-    public event EventHandler<PlayerPositionDisposedEventArgs>? OnPlayerPositionDisposed;
+    public event EventHandler<PositionsFetchedEventArgs>? OnPositionsFetched;
+    public event EventHandler<PositionUpdatedEventArgs>? OnPositionUpdated;
+    public event EventHandler<PositionAddedEventArgs>? OnPositionAdded;
+    public event EventHandler<PositionDisposedEventArgs>? OnPositionDisposed;
 
-    public PositionService(string endpointUrl, string apiKey, int maxFetchRetryCount = 0, int fetchRetryDelayMs = 1000, HttpClient? httpClient = null, Func<string, WorldPositions>? converter = null)
+    public PositionService(Func<Task<IEnumerable<PlayerPosition>>>? fetchPositions, int fetchInterval = 1000)
     {
-        _endpointUrl = endpointUrl;
-        _httpClient = httpClient ?? new HttpClient();
-        if (!_httpClient.DefaultRequestHeaders.Contains("X-API-Key"))
-            _httpClient.DefaultRequestHeaders.Add("X-API-Key", apiKey);
-
-        _converter = converter ?? DeserializeWorldPositions;
-        _maxFetchRetryCount = maxFetchRetryCount < 0 ? 0 : maxFetchRetryCount;
-        _fetchRetryDelayMs = fetchRetryDelayMs < 0 ? 0 : fetchRetryDelayMs;
+        _fetchPositions = fetchPositions;
+        _fetchInterval = fetchInterval;
     }
-
-    private static WorldPositions DeserializeWorldPositions(string payload)
+    public async Task Track(CancellationToken cancellationToken)
     {
-        var result = JsonSerializer.Deserialize<WorldPositions>(payload, new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true
-        });
-
-        return result ?? throw new InvalidOperationException("Failed to deserialize WorldPositions from payload.");
-    }
-
-    public async Task<List<PlayerPosition>> Track()
-    {
-        await _trackingGate.WaitAsync();
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_fetchInterval));
         try
         {
-            var worldPositions = await FetchPositionsAsync();
-            if (worldPositions?.Players == null)
-                return new List<PlayerPosition>(_trackedPlayers.Values);
-
-            var activeUsernames = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var position in worldPositions.Players)
+            while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                var username = NormalizeUsername(position.Username);
-                if (username == null || !activeUsernames.Add(username))
+                if (_fetchPositions == null)
                     continue;
-
-                if (_trackedPlayers.TryGetValue(username, out var previous))
+                var fetchedPositions = await _fetchPositions.Invoke();
+                OnPositionsFetched?.Invoke(this, new PositionsFetchedEventArgs(fetchedPositions.ToList()));
+                foreach (var fetchedPosition in fetchedPositions)
                 {
-                    var updated = previous.WithPosition(position);
-                    _trackedPlayers[username] = updated;
-                    OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(updated, previous));
-                    continue;
+                    if (_playerPositions.TryGetValue(fetchedPosition.Username, out var existingPosition))
+                    {
+                        existingPosition.UpdatePosition(fetchedPosition.Actual);
+                        OnPositionUpdated?.Invoke(this, new PositionUpdatedEventArgs(existingPosition));
+                    }
+                    else
+                    {
+                        _playerPositions[fetchedPosition.Username] = fetchedPosition;
+                        OnPositionAdded?.Invoke(this, new PositionAddedEventArgs(fetchedPosition));
+                    }
                 }
-
-                var added = new PlayerPosition(username, position);
-                _trackedPlayers[username] = added;
-                OnPlayerPositionAdded?.Invoke(this, new PlayerPositionAddedEventArgs(added));
-                OnPlayerPositionUpdated?.Invoke(this, new PlayerPositionUpdatedEventArgs(added, null));
-            }
-
-            foreach (var tracked in _trackedPlayers)
-            {
-                if (!activeUsernames.Contains(tracked.Key) && _trackedPlayers.TryRemove(tracked.Key, out var removed))
-                    OnPlayerPositionDisposed?.Invoke(this, new PlayerPositionDisposedEventArgs(removed));
-            }
-
-            var result = new List<PlayerPosition>(_trackedPlayers.Values);
-            OnPositionsFetched?.Invoke(this, new PlayerPositionsFetchedEventArgs(result));
-            return result;
-        }
-        finally
-        {
-            _trackingGate.Release();
-        }
-    }
-
-    public bool IsTracked(string? username)
-    {
-        var normalizedUsername = NormalizeUsername(username);
-        return normalizedUsername != null && _trackedPlayers.ContainsKey(normalizedUsername);
-    }
-
-    public static string? NormalizeUsername(string? username) =>
-        string.IsNullOrWhiteSpace(username) ? null : username.Trim().ToUpperInvariant();
-
-    private async Task<WorldPositions?> FetchPositionsAsync()
-    {
-        for (var attempt = 0; attempt <= _maxFetchRetryCount; attempt++)
-        {
-            try
-            {
-                var response = await _httpClient.GetStringAsync(_endpointUrl);
-                return _converter(response);
-            }
-            catch (HttpRequestException ex) when (IsNonRetriableClientError(ex))
-            {
-                Console.Error.WriteLine($"Error fetching positions (non-retriable client error): {(int)ex.StatusCode!.Value} {ex.StatusCode}. Tracking loop will stop.");
-                _stopTrackingRequested = true;
-                return null;
-            }
-            catch (Exception ex)
-            {
-                var attemptNumber = attempt + 1;
-                var totalAttempts = _maxFetchRetryCount + 1;
-                Console.Error.WriteLine($"Error fetching positions (attempt {attemptNumber}/{totalAttempts}): {ex.Message}");
-
-                if (attempt == _maxFetchRetryCount)
-                    return null;
-
-                await DelayIfConfiguredAsync(CancellationToken.None);
-            }
-        }
-
-        return null;
-    }
-
-    public async Task StartTrackingLoop(CancellationToken ct, int milliseconds = 1010)
-    {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(milliseconds));
-        try
-        {
-            while (!_stopTrackingRequested && await timer.WaitForNextTickAsync(ct))
-            {
-                try
+                var noLongerTrackingUsernames = _playerPositions.Keys.Except(fetchedPositions.Select(p => p.Username)).ToList();
+                foreach (var username in noLongerTrackingUsernames)
                 {
-                    await Track();
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine($"Error in tracking loop: {ex.Message}");
-                    await DelayIfConfiguredAsync(ct);
+                    var playerPosition = _playerPositions[username];
+                    if (playerPosition.IsTracked == false)
+                    {
+                        _playerPositions.Remove(username);
+                        OnPositionDisposed?.Invoke(this, new PositionDisposedEventArgs(playerPosition));
+                    }
                 }
             }
 
-            if (_stopTrackingRequested)
-                Console.Error.WriteLine("Stopping tracking loop due to a non-retriable fetch error.");
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error in Track method: {ex.Message}");
         }
     }
-
-    private static bool IsNonRetriableClientError(HttpRequestException ex) =>
-        ex.StatusCode.HasValue && (int)ex.StatusCode.Value == 401;
-
-    private async Task DelayIfConfiguredAsync(CancellationToken ct)
+    public bool IsTracked(string username)
     {
-        if (_fetchRetryDelayMs <= 0)
-            return;
-
-        await Task.Delay(_fetchRetryDelayMs, ct);
+        return _playerPositions.ContainsKey(username);
     }
 }

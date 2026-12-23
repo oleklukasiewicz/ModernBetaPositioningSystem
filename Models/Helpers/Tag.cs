@@ -1,4 +1,4 @@
-﻿namespace ModernBetaPositioningSystem.Models;
+﻿namespace ModernBetaPositioningSystem.Models.Helpers;
 
 public class Tag
 {

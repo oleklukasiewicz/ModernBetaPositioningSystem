@@ -1,5 +1,0 @@
-﻿using ModernBetaPositioningSystem.Models;
-
-namespace ModernBetaPositioningSystem.Events;
-
-public record PlayerRouteFeatureApproachingEventArgs(PlayerRoute PlayerRoute, Feature ApproachingFeature, bool IsInsideApproachingFeature);
