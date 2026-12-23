@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.SignalR;
 using ModernBetaPositioningSystem.Integration;
 using ModernBetaPositioningSystem.Services;
 using System.Diagnostics;
