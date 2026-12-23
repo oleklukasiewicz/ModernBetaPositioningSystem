@@ -21,7 +21,6 @@
 
   <ItemGroup>
     <Folder Include="Hubs\" />
-    <Folder Include="Models\Routes\" />
   </ItemGroup>
 
 </Project>
