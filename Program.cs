@@ -7,17 +7,21 @@ ConfigureServices(builder);
 
 var url = builder.Configuration.GetValue<string>("ApiUrl") ?? string.Empty;
 var apiKey = builder.Configuration.GetValue<string>("ApiKey") ?? string.Empty;
+var routes = builder.Configuration.GetSection("Routes").Get<List<Route>>() ?? new();
 
 var fetchHelper = new PlayerPositionsFetch(new HttpClient(), url, apiKey);
 var positionService = new PositionService(fetchHelper.FetchPlayerPositionsAsync, 1001);
-builder.Services.AddSingleton(positionService);
 
-RouteEventRegistrations.Register(positionService);
+var routeService = new RouteService();
+routeService.LinkToPositionService(positionService);
+
+builder.Services.AddSingleton(positionService);
+builder.Services.AddSingleton(routeService);
+
+RouteEventRegistrations.AddEvents(positionService, routeService);
 
 var app = builder.Build();
 ConfigureApplication(app);
-
-var routes = app.Configuration.GetSection("Routes").Get<List<Route>>() ?? new();
 
 _ = positionService.Track(app.Lifetime.ApplicationStopping);
 
@@ -59,11 +63,10 @@ static void ConfigureApplication(WebApplication app)
 
 static class RouteEventRegistrations
 {
-    public static void Register(PositionService positionService)
+    public static void AddEvents(PositionService positionService, RouteService routeService)
     {
         positionService.OnPositionUpdated += async (_, eventArgs) =>
         {
-            if(eventArgs.PlayerPosition.IsInMinecart)
             Debug.WriteLine($"Position updated: {eventArgs.PlayerPosition}");
         };
         positionService.OnPositionDisposed += async (_, eventArgs) =>

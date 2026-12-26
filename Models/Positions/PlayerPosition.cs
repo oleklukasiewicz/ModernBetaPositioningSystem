@@ -10,13 +10,11 @@ public class PlayerPosition
     public float Speed => Actual != null && Previous != null ? Actual.SpeedFrom(Previous) : 0f;
     public Position MovementVector => Actual != null && Previous != null ? Actual.MovementVectorFrom(Previous) : new Position(0, 0, 0);
 
-    public bool IsInMinecart => Speed > 6;
     public bool IsTracked => Actual != null && Actual.Time.HasValue && Actual.Time.Value.AddSeconds(10) > DateTime.Now;
     public override string ToString()
     {
         return @$"Username: {Username} ({Actual.X}, {Actual.Y}, {Actual.Z}), 
-                      Distance: {Distance}, Speed: {Speed}, InMinecart: {IsInMinecart},
-                      Vector: ({MovementVector.X}, {MovementVector.Y}, {MovementVector.Z})";
+                      Distance: {Distance}, Speed: {Speed}, Vector: ({MovementVector.X}, {MovementVector.Y}, {MovementVector.Z})";
     }
     public PlayerPosition(string username, Position actual, Position? previous)
     {

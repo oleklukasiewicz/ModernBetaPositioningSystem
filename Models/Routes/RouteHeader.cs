@@ -7,6 +7,5 @@ namespace ModernBetaPositioningSystem.Models.Routes
         public Guid Id { get; set; }
         public string Name { get; set; }
         public List<Tag> Tags { get; set; } = new List<Tag>();
-        public bool IsRailway { get; set; }
     }
 }
